@@ -2,8 +2,11 @@
 #  HYPERPARAMETER TUNING for the base models (User-KNN, Item-KNN, SVD++), MovieLens 100K
 #
 #  Grid search with 3-fold cross-validation on the 80% training split of the first split
-#  (seed 42); the 20% test split is not used. The SVD++ search (1,200 configurations) is
-#  checkpointed and can be resumed: the best configuration is always taken from ALL saved results.
+#  (seed 42); the 20% test split is not used for the search. The SVD++ search (1,200 configurations)
+#  is checkpointed and can be resumed: the best configuration is always taken from ALL saved results.
+#  After the search, the script also evaluates a static hybrid (weights chosen on out-of-fold
+#  predictions) once on the 20% test split of this single split. That evaluation is separate from the
+#  multi-split experiments in run_experiments.py.
 #  Data:  <BASE_DIR>/ml-100k/u.data and u.item   (BASE_DIR: environment variable CG_BASE_DIR,
 #         default ./cg_data next to this script).  Checkpoints: <BASE_DIR>/ml-100k/checkpoints.
 #  The selected values are the ones set in the HP dictionary of run_experiments.py.
@@ -32,7 +35,7 @@ CHECKPOINT_DIR = os.path.join(BASE_DIR, "ml-100k", "checkpoints")
 os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
 # === VERSION CONTROL ===
-SUFFIX = "_v2"   # Change this to _v3, _final etc. when you update
+SUFFIX = "_v2"   # suffix of the checkpoint files; change it to force a fresh run
 
 def save_object(obj, filename):
     path = os.path.join(CHECKPOINT_DIR, filename + SUFFIX)
@@ -113,7 +116,7 @@ def train_svd_with_checkpoints(data, param_grid, checkpoint_interval=5):
                 checkpoint = pickle.load(f)
                 start_idx = checkpoint['last_completed_idx'] + 1
                 results = checkpoint['results']
-                # FIX: derive the best from ALL saved results
+                # the best configuration is derived from ALL saved results
                 best_so_far = min(results, key=lambda x: x['rmse']) if results else None
 
                 if start_idx < total_models:
@@ -145,7 +148,7 @@ def train_svd_with_checkpoints(data, param_grid, checkpoint_interval=5):
     # Use the data object directly with KFold
     kf = KFold(n_splits=3, random_state=42, shuffle=True)
 
-    # FIX: track best model, restored from the checkpoint when resuming
+    # best configuration so far, restored from the checkpoint when resuming
     best_rmse = best_so_far['rmse'] if best_so_far else float('inf')
     best_params = best_so_far['params'] if best_so_far else None
 
@@ -291,10 +294,10 @@ def save_results_csv(results, total_completed):
         print(f"⚠️ Could not save CSV: {e}")
 
 # ===========================================================
-#         NEW: OUT-OF-FOLD PREDICTION GENERATOR
+#         OUT-OF-FOLD PREDICTION GENERATOR
 #         (used ONLY for tuning hybrid weights on the 80%
 #          training set -- the 20% test set is never touched
-#          until final evaluation, per the pipeline diagram)
+#          until the final evaluation)
 # ===========================================================
 
 def generate_oof_predictions(algo_class, params, data, n_splits=3, random_state=42):
@@ -410,7 +413,7 @@ param_grid_svd = {
 
 # ===========================================================
 #                    HYPERPARAMETER TUNING
-#     (all done via CV on the 80% training set only, as before)
+#     (all done via CV on the 80% training set only)
 # ===========================================================
 
 # ------------------- User KNN (Fast - Standard GridSearch) -------------------
@@ -449,18 +452,16 @@ else:
 # Check if we already have a trained SVD++ model
 algo_svd = load_object("algo_svd")
 best_svd_result = load_object("best_svd_result")
-svd_results = load_object("svd_full_results")   # FIX: full results list, needed for reporting
+svd_results = load_object("svd_full_results")   # full results list, needed for reporting
 
 if algo_svd is not None and best_svd_result is not None:
     print("\n✅ Using loaded SVD++ model (trained with checkpointing)")
     print(f"   🏆 Best RMSE: {best_svd_result['rmse']:.4f}")
     print(f"   📊 Best params: {best_svd_result['params']}")
 
-    # FIX: algo_svd/best_svd_result can be cached from an OLDER run that
-    # predates svd_full_results being saved. If that happens, svd_results
-    # will silently be None here and the SVD++ table will never print.
-    # Backfill it from the progress checkpoint if possible, so this
-    # self-heals instead of failing silently.
+    # algo_svd/best_svd_result can be cached from an older run that predates
+    # svd_full_results being saved. In that case svd_results is None here, so it
+    # is backfilled from the progress checkpoint if possible.
     if svd_results is None:
         print("⚠️  svd_full_results not found on disk (stale cache from an older run).")
         progress_file = os.path.join(CHECKPOINT_DIR, "svd_progress" + SUFFIX)
@@ -492,8 +493,8 @@ else:
     # svd_results is already saved inside train_svd_with_checkpoints as "svd_full_results"
     print("\n✅ SVD++ model saved!")
 
-# FIX: make sure the cached best really is the best of all results.
-# If not, refit with the correct parameters and drop dependent caches.
+# Make sure the cached best configuration is the best of all results.
+# If not, refit with the best parameters and drop dependent caches.
 true_best = min(svd_results, key=lambda x: x['rmse'])
 if true_best['params'] != best_svd_result['params']:
     print("\n⚠️  Cached best SVD++ parameters are wrong.")
@@ -515,8 +516,8 @@ if true_best['params'] != best_svd_result['params']:
 algo_user = gs_user.best_estimator['rmse']
 algo_item = gs_item.best_estimator['rmse']
 
-# FIX: sanity check that user-based and item-based KNN are actually distinct
-# configurations and not accidentally the same fitted object / predictions.
+# Sanity check that user-based and item-based KNN are distinct
+# configurations and not the same fitted object / predictions.
 print("\n" + "="*80)
 print("SANITY CHECK: User-based vs Item-based KNN")
 print("="*80)
@@ -615,7 +616,7 @@ if pred_svd is None:
     pred_svd = algo_svd.test(testset)
     save_object(pred_svd, "pred_svd")
 
-# FIX: sanity check that user/item predictions aren't literally identical
+# Sanity check that user/item predictions are not literally identical
 # (which would indicate a bug rather than a genuine tie in performance).
 n_identical = sum(
     1 for pu, pi in zip(pred_user, pred_item)
@@ -712,7 +713,7 @@ print("BEST HYPERPARAMETERS")
 print("="*50)
 print("User-based KNN:", gs_user.best_params['rmse'])
 print("Item-based KNN:", gs_item.best_params['rmse'])
-print("SVD++:", best_svd_result['params'])   # FIX: always available, no gs_svd dependency
+print("SVD++:", best_svd_result['params'])   # always available
 
 print("Hybrid Weights → User-KNN: {:.2f}, Item-KNN: {:.2f}, SVD++: {:.2f}"
       .format(alpha, beta, gamma))
@@ -778,12 +779,9 @@ def print_knn_results(cv_results, model_name, gs):
 
 def print_svd_results_custom(svd_results, best_svd_result):
     """
-    FIX: this replaces the old print_svd_results(cv_results, gs) function,
-    which depended on a 'gs_svd' GridSearchCV object that never exists
-    (SVD++ is tuned with the custom checkpointed trainer, not GridSearchCV).
-    This version reads directly from the custom trainer's results list,
-    whose schema is {'params':..., 'rmse':..., 'mae':..., 'fold_rmse':[...], ...}
-    rather than sklearn's cv_results dict.
+    Print the SVD++ tuning results. SVD++ is tuned with the custom checkpointed
+    trainer (not GridSearchCV), so this reads the trainer's results list, whose
+    schema is {'params':..., 'rmse':..., 'mae':..., 'fold_rmse':[...], ...}.
     """
     print("\n" + "="*100)
     print("SVD++ - FULL HYPERPARAMETER TUNING RESULTS")
@@ -819,9 +817,7 @@ item_cv = load_cv_results("item_cv_results1")
 if user_cv: print_knn_results(user_cv, "USER-BASED KNN", gs_user)
 if item_cv: print_knn_results(item_cv, "ITEM-BASED KNN", gs_item)
 
-# FIX: this now actually runs, using the custom results + printer instead of
-# the old broken "if svd_cv: print_svd_results(svd_cv, gs_svd)" which silently
-# never fired because svd_cv was always None and gs_svd was never defined.
+# Print the SVD++ results from the custom trainer's results list.
 print_svd_results_custom(svd_results, best_svd_result)
 
 print("\n" + "="*80)

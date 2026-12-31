@@ -1,13 +1,14 @@
 # =============================================================================
-#  CONTEXT-GATED HYBRID COLLABORATIVE FILTERING + CONFORMAL INTERVALS  (final)
+#  SPARSITY-AWARE HYBRID COLLABORATIVE FILTERING WITH GROUP-CONDITIONAL CONFORMAL INTERVALS
 #
 #  1. BASE MODELS            User-KNNBaseline, Item-KNNBaseline, SVD++ (as in the paper)
 #  2. BLENDS (all trained on OUT-OF-FOLD predictions of the 80% training split)
-#       Static Hybrid        fixed convex weights (original paper)
+#       Static Hybrid        fixed convex weights chosen on the OOF predictions
 #       FWLS                 feature-weighted linear stacking (Sill et al., 2009) -- the closest
 #                            existing method; same meta-features as the gate, so the comparison is fair
 #       Gated Hybrid (A)     w_m(u,i) = softmax_m(theta_m' phi(u,i)), starts at the static blend
 #       Cell-Cov Hybrid (B)  covariance-optimal weights per (user-activity x item-popularity) cell
+#                            (additional variant; it is computed and saved but not reported in the paper)
 #       Stacking (HGB)       gradient boosting on the residual of the static blend
 #  3. UNCERTAINTY            split-conformal 90% prediction intervals around the hybrids:
 #       Global CP            one residual quantile for everybody (marginal coverage only)
@@ -23,16 +24,17 @@
 #                            "context only" variant drops model-dependent features that shift
 #                            between out-of-fold and final models
 #     evaluated for COVERAGE and WIDTH inside every sparsity stratum and every user x item cell.
-#  3b. WHY DOES FWLS BEAT THE GATE?  extra rows: Static + Affine, Gated + Affine (global linear
+#  3b. FWLS AND RECALIBRATION CONTROLS.  extra rows: Static + Affine, Gated + Affine (global linear
 #     calibration) and FWLS (sum-to-one) separate "context" from "bias correction / non-convexity".
 #  4. EVALUATION             repeated random splits, Nadeau-Bengio corrected t-test, Wilcoxon,
 #                            paired bootstrap CIs per stratum, ablation, checkpointing.
 #
-#  Honest scope notes (put them in the paper):
+#  Scope notes:
 #   * Context-dependent blending is NOT new (FWLS, Sill et al. 2009; context-aware ensembles).
 #   * Conformal prediction for recommenders is NOT new (e.g. Kagita et al. 2017).
 #   * The study is about WHEN a global blend fails and whether interval coverage holds under sparsity.
-#   * Base-model hyperparameters were tuned on the seed-42 training split and reused for all seeds.
+#   * Base-model hyperparameters were tuned on the seed-42 training split and reused for all seeds, so for the
+#     other seeds some test ratings were among the tuning data (stated in the paper).
 # =============================================================================
 import os
 import time
@@ -327,7 +329,7 @@ class Standardizer:
 
 
 # =============================================================================
-#                       STATIC HYBRID (the original paper)
+#                       STATIC HYBRID (fixed convex weights)
 # =============================================================================
 def search_static_weights(P, y):
     best, best_w = np.inf, (1 / 3, 1 / 3, 1 / 3)
@@ -539,8 +541,9 @@ class CellCovHybrid:
 # =============================================================================
 #                      CONFORMAL PREDICTION INTERVALS
 #   Calibration data = OOF residuals of the 80% training split (the test split is never used).
-#   OOF models were trained on 2/3 of the training split, so their residuals are slightly larger
-#   than those of the final models: the intervals are mildly conservative, never optimistic.
+#   OOF models were trained on 2/3 of the training split, so their residuals can differ in scale from
+#   those of the final models. The same-regime check below (run_same_regime) compares this protocol with
+#   one in which calibration and test residuals come from the same fitted predictor.
 # =============================================================================
 def conformal_quantile(scores, alpha):
     n = len(scores)
@@ -683,8 +686,8 @@ def mae(y, p):
 
 
 def ranking_metrics(uids, est, r, k=10, thr=3.0):
-    """Same protocol as the original paper: candidates = each user's held-out rated
-    items (NOT the full catalogue). Averages weighted by #relevant items."""
+    """Candidates = each user's held-out rated items (NOT the full catalogue).
+    Averages are weighted by the number of relevant items."""
     df = pd.DataFrame({"u": uids, "est": est, "r": r})
     P, R, N, W = [], [], [], []
     for _, g in df.groupby("u"):
@@ -935,7 +938,7 @@ def aggregate(results):
     tests = pd.DataFrame(trows)
     print("\n" + "=" * 100)
     print("PAIRED TESTS ACROSS SEEDS  (mean_diff < 0 means the first model is better)")
-    print("Report nb_corrected_p (Nadeau-Bengio). Smallest possible Wilcoxon p = 2/2^n (n=5 -> 0.0625).")
+    print("Report nb_corrected_p (Nadeau-Bengio). Smallest possible two-sided Wilcoxon p = 2/2^n (n=10 seeds -> about 0.002).")
     print("=" * 100)
     print(tests.to_string(index=False))
     tests.to_csv(os.path.join(RESULTS_DIR, "paired_tests_across_seeds.csv"), index=False)
@@ -1050,6 +1053,8 @@ def aggregate(results):
     print(f"\nAll tables saved in: {RESULTS_DIR}")
 
 
+# Exploratory diagnostic figures. The two figures in the paper are drawn by make_figures.py
+# (separate file) from the CSV files in the results folder.
 def make_figures(results, st_mean, cp):
     import matplotlib
     matplotlib.use("Agg")
