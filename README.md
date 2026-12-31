@@ -32,7 +32,7 @@ Unzip the archive so that the ratings file is at:
 cg_data/ml-100k/u.data
 ```
 
-relative to the folder containing the script. To use another location, set the environment variable `CG_BASE_DIR` to a folder that contains `ml-100k/u.data`.
+relative to the folder containing the script. To use another location, set the environment variable `CG_BASE_DIR` to a folder that contains `ml-100k/u.data`. (`u.item` from the same archive is needed only by `tune_hyperparameters.py`.)
 
 ## Environment
 
@@ -51,10 +51,10 @@ python run_experiments.py
 
 - Ten random 80/20 splits are used, with seeds 42 to 51 (`SEEDS` at the top of the script).
 - Base-model hyperparameters are fixed in the script (`HP`). They are the configurations with the lowest 3-fold cross-validated RMSE in the grid searches in the CSV files above (training split of seed 42), and were reused for all seeds (SVD++: 80 factors, 60 epochs, learning rate 0.004, regularisation 0.1; User-KNN: k = 50, min k = 15; Item-KNN: k = 55, min k = 15). Rerunning the grid search is not needed.
-- Trained base-model predictions are cached in `cg_data/checkpoints_cg/ml-100k/`. With an empty cache every seed is trained from scratch, which takes about 35 minutes per seed for the base models (roughly 6 hours or more for all ten seeds). To test the code quickly, set `SEEDS = [42]` in the script.
+- Trained base-model predictions are cached in `cg_data/checkpoints_cg/ml-100k/`. With an empty cache every seed is trained from scratch, which takes about 35 minutes per seed for the base models (roughly 6 hours or more for all ten seeds). To test the code quickly, set `SEEDS = [42]` in the script (the same-regime check then also runs for that seed only).
 - Result tables and figures are written to `cg_data/checkpoints_cg/ml-100k/results/`.
 - The script prints the library versions at the start of each run.
-- The two figures in the paper are drawn from the result CSV files by `python make_figures.py results` (needs `strata_rmse.csv`, `cp_coverage_by_item_alpha0.1.csv` and `cp_coverage_by_user_alpha0.1.csv`). They are written as `fig1_rmse_gain_by_stratum.png` and `fig2_conformal_coverage_by_stratum.png`.
+- The two figures in the paper are drawn from the result CSV files by `python make_figures.py results` (use the `results/` folder of this repository, or the folder that `run_experiments.py` writes to; needs `strata_rmse.csv`, `cp_coverage_by_item_alpha0.1.csv` and `cp_coverage_by_user_alpha0.1.csv`). They are written as `fig1_rmse_gain_by_stratum.png` and `fig2_conformal_coverage_by_stratum.png`.
 
 ## Reproducing the reported numbers without rerunning
 
@@ -65,6 +65,8 @@ The files in `results/` contain the numbers used in the paper's tables and figur
 - `cp_per_seed.csv`, `cp_overall_alpha0.1.csv`, `cp_worst_group_alpha0.1.csv`: conformal coverage and width
 - `ablation.csv`: ablation results
 - `same_regime_diagnostics.csv`, `same_regime_coverage.csv`, `same_regime_minus_oof.csv`: same-regime calibration check
+
+`summary_mean_std.csv` and `summary_table.tex` also list the additional variant `Cell-Cov Hybrid (B)`, which is computed by the script but is not discussed in the paper.
 
 ## Citation
 
